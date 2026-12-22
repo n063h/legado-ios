@@ -9,10 +9,15 @@ struct ReaderTextPage {
         let height: CGFloat
         let characterRange: NSRange
 
-        @MainActor func draw(in context: CGContext, manager: NSLayoutManager, frame: CGRect, left: CGFloat) {
+        @MainActor func draw(in context: CGContext, manager: NSLayoutManager, frame: CGRect, left: CGFloat,
+                             scrollScale: CGFloat? = nil) {
             guard NSMaxRange(characterRange) <= (manager.textStorage?.length ?? 0) else { return }
             let glyphs = manager.glyphRange(forCharacterRange: characterRange, actualCharacterRange: nil)
-            let origin = CGPoint(x: frame.minX + left, y: frame.minY - offset)
+            // UIScrollView snaps its content offset to the display pixel grid.
+            // Snap the leading page before TextKit rounds individual baselines.
+            // The facing column is drawn manually in both views.
+            let top = scrollScale.map { (offset * $0).rounded() / $0 } ?? offset
+            let origin = CGPoint(x: frame.minX + left, y: frame.minY - top)
             context.saveGState()
             context.clip(to: CGRect(origin: frame.origin, size: CGSize(width: frame.width, height: min(height, frame.height))))
             manager.drawBackground(forGlyphRange: glyphs, at: origin)
@@ -329,7 +334,7 @@ struct ReaderTextView: UIViewRepresentable {
         context.coordinator.cancelTurnIfGeometryChanged(in: view)
         hardwareInput?.turn = { [weak coordinator = context.coordinator] direction in coordinator?.turnPage(direction) }
         let wasHoldingPage = context.coordinator.parent.holdsDisplayedPage
-        let chapterChanged = context.coordinator.parent.chapterGeneration != chapterGeneration
+        let chapterChanged = wasHoldingPage || context.coordinator.parent.chapterGeneration != chapterGeneration
         let paperChanged = context.coordinator.parent.paperColor != paperColor || context.coordinator.parent.paperImage !== paperImage
         if paperChanged || context.coordinator.parent.turnStyle != turnStyle
             || context.coordinator.parent.confinesTurnToReader != confinesTurnToReader {
@@ -1419,9 +1424,11 @@ struct ReaderTextView: UIViewRepresentable {
             guard let style = parent.turnStyle, pending.index == parent.chapterIndex,
                   (turnsInsideReader ? view.bounds.size : Self.pageTurnCanvas(for: view)?.bounds.size) == pending.image.size else { return }
             let pages = pages(in: view)
-            guard !pages.isEmpty else { return }
+            // A tap can arrive before UITextView has applied the new chapter's
+            // scroll offset. Use the same boundary as the interactive preview.
+            guard let target = pending.direction > 0 ? pages.first : pages.last else { return }
             showTurn(in: view, style: style, direction: pending.direction, touchHeight: pending.touchHeight,
-                     current: pending.image, target: pageImage(pages[pageIndex(in: view, pages: pages)], in: view))
+                     current: pending.image, target: pageImage(target, in: view))
             settleTurn(commit: true, velocity: 0, speedMultiplier: rapidPacer.currentMultiplier(at: CACurrentMediaTime()))
         }
 
@@ -1747,7 +1754,8 @@ struct ReaderTextView: UIViewRepresentable {
                 let width = parent.columnWidth(view.bounds.width)
                 let frame = CGRect(x: viewRect.minX, y: viewRect.minY + inset.top,
                                    width: width, height: readingViewportHeight(for: view))
-                page.leading.draw(in: cg, manager: manager, frame: frame, left: left ?? inset.left)
+                page.leading.draw(in: cg, manager: manager, frame: frame, left: left ?? inset.left,
+                                  scrollScale: max(displayScale, 1))
                 if let gap = parent.spreadGap, let trailing = page.trailing {
                     trailing.draw(in: cg, manager: manager, frame: frame.offsetBy(dx: width + gap, dy: 0), left: left ?? inset.left)
                 }
