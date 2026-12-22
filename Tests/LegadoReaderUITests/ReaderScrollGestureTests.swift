@@ -461,6 +461,18 @@ final class ReaderScrollGestureTests: XCTestCase {
             word.press(forDuration: 0.6)
             XCTAssertTrue(amber.waitForExistence(timeout: 5))
             XCTAssertFalse(delete.exists)
+            XCTAssertTrue(app.buttons["查询"].exists)
+            app.buttons["净化"].tap()
+            let form = app.navigationBars["一键净化"]
+            XCTAssertTrue(form.waitForExistence(timeout: 5))
+            let name = app.textFields["reader.purify.name"]
+            XCTAssertTrue(name.waitForExistence(timeout: 3))
+            XCTAssertEqual(name.value as? String, app.textViews["匹配内容"].value as? String)
+            XCTAssertEqual(app.switches["使用正则表达式"].value as? String, "0")
+            form.buttons["取消"].tap()
+            waitUntilGone(form)
+            word.press(forDuration: 0.6)
+            XCTAssertTrue(amber.waitForExistence(timeout: 5))
             // The blank right margin is normally the next-page tap zone.
             reader.coordinate(withNormalizedOffset: .init(dx: 0.88, dy: 0.5)).tap()
             waitUntilGone(amber)

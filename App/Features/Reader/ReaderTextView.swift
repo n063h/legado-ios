@@ -231,21 +231,32 @@ struct ReaderTextView: UIViewRepresentable {
         guard !text.isEmpty else { return [] }
         if pageAnimation == 3 { return [NSRange(location: 0, length: text.utf16.count)] }
         guard viewport.width > 0, viewport.height > 0 else { return [] }
+        let document = pagedDocument(title: title, text: text, index: chapterIndex, viewport: viewport, volume: isVolume)
+        return sourcePageRanges(document.pages, inline: document.inline, bodyStart: document.start)
+    }
+
+    // Previews and speech use the same TextKit 1 view, insets, line padding and
+    // heading delegate as the live page. Keep the view alive through drawing.
+    func pagedDocument(title: String, text: String, index: Int, viewport: CGSize, volume: Bool = false)
+        -> (view: UITextView, pages: [ReaderTextPage], inline: ChapterInlineMedia, start: Int) {
         let view = Self.makeLayoutView()
         view.frame.size = viewport
         let typography = ReaderTypography(configuration: self)
-        let startsWithHeading = (titleMode != 2 || isVolume) && !title.isEmpty
-        view.configure(margins: textInsets, spreadGap: spreadGap, headingTopSpacing: startsWithHeading ? typography.titleTopSpacing : 0)
+        let hasHeading = (titleMode != 2 || volume) && !title.isEmpty
+        view.configure(margins: textInsets, spreadGap: spreadGap, headingTopSpacing: hasHeading ? typography.titleTopSpacing : 0)
         let rendered = NSMutableAttributedString(string: "")
-        let body = appendCurrentChapter(to: rendered, typography: typography, width: columnWidth(viewport.width))
+        let body = appendChapter(title: title, text: text, chapterIndex: index, isVolume: volume,
+                                 to: rendered, typography: typography, width: columnWidth(viewport.width))
         view.textStorage.setAttributedString(rendered)
         view.layoutIfNeeded()
         let height = max(viewport.height - textInsets.top - textInsets.bottom, 1)
-        return sourcePageRanges(ReaderTextPage.layout(in: view, height: height, paired: spreadGap != nil), inline: body.inline, bodyStart: body.start)
+        let pages = ReaderTextPage.layout(in: view, height: height, paired: spreadGap != nil)
+        return (view, pages, body.inline, body.start)
     }
 
-    private func appendCurrentChapter(to rendered: NSMutableAttributedString, typography: ReaderTypography,
-                                      width: CGFloat) -> (start: Int, inline: ChapterInlineMedia) {
+    private func appendChapter(title: String, text: String, chapterIndex: Int, isVolume: Bool,
+                               to rendered: NSMutableAttributedString, typography: ReaderTypography,
+                               width: CGFloat) -> (start: Int, inline: ChapterInlineMedia) {
         if (titleMode != 2 || isVolume), !title.isEmpty {
             rendered.append(NSAttributedString(string: title + "\n", attributes: typography.headingAttributes))
         }
@@ -318,7 +329,7 @@ struct ReaderTextView: UIViewRepresentable {
         context.coordinator.cancelTurnIfGeometryChanged(in: view)
         hardwareInput?.turn = { [weak coordinator = context.coordinator] direction in coordinator?.turnPage(direction) }
         let wasHoldingPage = context.coordinator.parent.holdsDisplayedPage
-        let chapterChanged = context.coordinator.parent.chapterGeneration != chapterGeneration
+        let chapterChanged = wasHoldingPage || context.coordinator.parent.chapterGeneration != chapterGeneration
         let paperChanged = context.coordinator.parent.paperColor != paperColor || context.coordinator.parent.paperImage !== paperImage
         if paperChanged || context.coordinator.parent.turnStyle != turnStyle
             || context.coordinator.parent.confinesTurnToReader != confinesTurnToReader {
@@ -409,7 +420,8 @@ struct ReaderTextView: UIViewRepresentable {
             }
             context.coordinator.currentSectionStart = rendered.length
             let width = columnWidth(view.bounds.width)
-            let body = appendCurrentChapter(to: rendered, typography: typography, width: width)
+            let body = appendChapter(title: title, text: text, chapterIndex: chapterIndex, isVolume: isVolume,
+                                     to: rendered, typography: typography, width: width)
             context.coordinator.renderedColumnWidth = width
             context.coordinator.renderedPrefixLength = body.start
             context.coordinator.inline = body.inline
@@ -441,6 +453,9 @@ struct ReaderTextView: UIViewRepresentable {
                 headingTopSpacing: startsWithHeading ? typography.titleTopSpacing : 0
             )
             view.textStorage.setAttributedString(rendered)
+            if effectivePageAnimation != 3 {
+                view.layoutIfNeeded()
+            }
             context.coordinator.isApplyingContent = false
             context.coordinator.scroll(to: position, in: view)
             let generation = context.coordinator.layoutGeneration
@@ -900,9 +915,11 @@ struct ReaderTextView: UIViewRepresentable {
                 cachedPages = ReaderTextPage.layout(in: view, height: readingViewportHeight(for: view), paired: parent.spreadGap != nil)
                 paginationKey = key
             }
-            // The last page also starts at a complete line, even when it
-            // contains less than a screen of text. Keep this after relayouts.
-            let bottom = max(0, (cachedPages.last?.offset ?? 0) + view.bounds.height - view.contentSize.height)
+            // UITextView can update contentSize after a chapter swap. Reserve
+            // a viewport independently of that transient size so UIKit never
+            // clamps the final page to a bottom-aligned offset. Navigation is
+            // bounded by the last line-based page offset in scrollLimits.
+            let bottom = view.bounds.height
             if abs(view.contentInset.bottom - bottom) > 0.01 { view.contentInset.bottom = bottom }
             return cachedPages
         }
@@ -1367,12 +1384,12 @@ struct ReaderTextView: UIViewRepresentable {
                     previewTask = Task { [weak self, weak view] in
                         guard let chapter = await self?.parent.chapterPreview(neighbor), !Task.isCancelled,
                               let self, let view, self.panDirection == direction, let pan = self.pagePan else { return }
-                        let layout = ReaderScrollChapterLayout(chapter: chapter, configuration: self.parent, width: self.parent.columnWidth(view.bounds.width))
-                        let previewPages = ReaderTextPage.layout(manager: layout.manager, container: layout.container,
-                                                                 height: self.readingViewportHeight(for: view), paired: self.parent.spreadGap != nil)
-                        guard let target = direction > 0 ? previewPages.first : previewPages.last else { return }
+                        let layout = self.parent.pagedDocument(title: chapter.title, text: chapter.content,
+                                                               index: chapter.id, viewport: view.bounds.size)
+                        guard let target = direction > 0 ? layout.pages.first : layout.pages.last else { return }
                         let currentImage = self.pageImage(pages[index], in: view)
-                        let image = self.pageImage(target, in: view, manager: layout.manager, left: layout.left, chromeSource: currentImage)
+                        let image = self.pageImage(target, in: view, manager: layout.view.layoutManager,
+                                                   left: layout.view.textContainerInset.left, chromeSource: currentImage)
                         self.showTurn(in: view, style: style, direction: direction, touchHeight: touchHeight,
                                       current: currentImage, target: image)
                         self.previewChapter = neighbor

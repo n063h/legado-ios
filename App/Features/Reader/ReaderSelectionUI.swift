@@ -59,7 +59,7 @@ struct ReaderHighlightColors: View {
 }
 
 enum ReaderSelectionAction {
-    case color(BookmarkHighlightColor), delete, copy, note, purify, speak, search, dictionary, quote
+    case color(BookmarkHighlightColor), delete, copy, note, purify, speak, search, dictionary, web, quote
 }
 
 struct ReaderSelectionToolbar: View {
@@ -84,11 +84,17 @@ struct ReaderSelectionToolbar: View {
                 ReadingTheme.separator.frame(height: 1).padding(.horizontal, 6)
                 HStack(spacing: 0) {
                     action("复制", "doc.on.doc", .copy)
-                    action("批注", "square.and.pencil", .note)
+                    Menu {
+                        Button("系统词典", systemImage: "book") { onAction(.dictionary) }
+                        Button("Safari 搜索", systemImage: "safari") { onAction(.web) }
+                        Button("搜本书", systemImage: "text.magnifyingglass") { onAction(.search) }
+                    } label: {
+                        actionLabel("查询", "magnifyingglass")
+                    }
+                    .accessibilityLabel("查询")
                     action("净化", "sparkles", .purify)
                     action("朗读", "speaker.wave.2", .speak)
-                    action("搜本书", "magnifyingglass", .search)
-                    action("查词", "book", .dictionary)
+                    action("批注", "square.and.pencil", .note)
                     action("金句图", "photo", .quote)
                 }
             }
@@ -120,15 +126,17 @@ struct ReaderSelectionToolbar: View {
     }
 
     private func action(_ title: String, _ icon: String, _ action: ReaderSelectionAction) -> some View {
-        Button { onAction(action) } label: {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 15))
-                Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
-            }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
+        Button { onAction(action) } label: { actionLabel(title, icon) }
+            .accessibilityLabel(title)
+    }
+
+    private func actionLabel(_ title: String, _ icon: String) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 15))
+            Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
         }
-        .accessibilityLabel(title)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
@@ -193,14 +201,28 @@ struct ReaderHighlightNoteSheet: View {
     }
 }
 
+private struct PurifySheetBackground: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .scrollContentBackground(.hidden)
+                .presentationBackground {
+                    Color.clear.glassEffect(.regular, in: Rectangle())
+                }
+        } else {
+            content
+        }
+    }
+}
+
 struct ReaderQuickPurifySheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var replaceRules: ReplaceRuleLibraryModel
     let book: Book
     let onSaved: () -> Void
+    @State private var name: String
     @State private var pattern: String
     @State private var replacement = ""
-    @State private var global = false
     @State private var isRegex = false
     @State private var isSaving = false
     @State private var errorMessage: String?
@@ -208,31 +230,33 @@ struct ReaderQuickPurifySheet: View {
     init(selectedText: String, book: Book, onSaved: @escaping () -> Void) {
         self.book = book
         self.onSaved = onSaved
+        _name = State(initialValue: selectedText)
         _pattern = State(initialValue: selectedText)
     }
 
     var body: some View {
         ReadingNavigationStack {
             Form {
-                Section("匹配内容") {
-                    field("匹配内容", text: $pattern)
+                Section {
+                    TextField("名称", text: $name)
+                        .accessibilityIdentifier("reader.purify.name")
                     Toggle("使用正则表达式", isOn: $isRegex)
                 }
-                Section("替换为（留空即删除）") {
-                    field("替换为", text: $replacement)
+                Section("匹配内容") {
+                    field("匹配内容", text: $pattern)
                 }
                 Section {
-                    Picker("作用范围", selection: $global) {
-                        Text("仅对本书生效").tag(false)
-                        Text("全局生效").tag(true)
-                    }
-                    .pickerStyle(.segmented)
+                    field("替换为", text: $replacement)
+                } header: {
+                    Text("替换为（留空即删除）")
                 } footer: {
-                    Text(book.readConfig?.useReplaceRule == false
-                         ? "保存后会开启本书的净化功能。规则只修改正文，不影响章节标题。"
-                         : "规则只修改正文，不影响章节标题。")
+                    Text("仅对本书正文生效。更多设置可在「净化规则」中调整。")
+                    if book.readConfig?.useReplaceRule == false {
+                        Text("保存后会开启本书的净化功能。")
+                    }
                 }
             }
+            .modifier(PurifySheetBackground())
             .disabled(isSaving)
             .readingScrollDismissesKeyboard()
             .navigationTitle("一键净化")
@@ -240,19 +264,22 @@ struct ReaderQuickPurifySheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(isSaving) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "保存中" : "保存", action: save).disabled(isSaving || pattern.isEmpty)
+                    Button(isSaving ? "保存中" : "保存", action: save)
+                        .disabled(isSaving || pattern.isEmpty || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .alert("净化规则未保存", isPresented: Binding(
                 get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
             )) { Button("好") {} } message: { Text(errorMessage ?? "") }
         }
+        .readingPresentationDetents([.medium, .large])
+        .readingPresentationDragIndicator()
         .interactiveDismissDisabled(isSaving)
     }
 
     private func field(_ title: String, text: Binding<String>) -> some View {
         TextEditor(text: text)
-            .frame(minHeight: 80)
+            .frame(minHeight: 48)
             .textInputAutocapitalization(.never)
             .disableAutocorrection(true)
             .accessibilityLabel(title)
@@ -260,9 +287,10 @@ struct ReaderQuickPurifySheet: View {
 
     private func save() {
         let identity = replaceRules.newRule()
-        var rule = ReplaceRule.quickPurify(selectedText: pattern, book: book, global: global)
+        var rule = ReplaceRule.quickPurify(selectedText: pattern, book: book)
         rule.id = identity.id
         rule.sortOrder = identity.sortOrder
+        rule.name = name
         rule.replacement = replacement
         rule.isRegex = isRegex
         isSaving = true

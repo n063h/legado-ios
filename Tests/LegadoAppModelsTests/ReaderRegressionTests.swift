@@ -191,6 +191,42 @@ struct ReaderRegressionTests {
         #expect(await loader.contentRequests.isEmpty)
     }
 
+    @Test func manualDownloadUsesCurrentChapterSkipsVolumesAndReusesCache() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let book = Book(bookUrl: "book", name: "书", origin: "source")
+        var chapters = (0..<9).map { BookChapter(url: "c\($0)", title: "第\($0)章", bookUrl: book.bookUrl, index: $0) }
+        chapters[3].isVolume = true
+        let loader = DownloadProbe()
+        let model = ReaderViewModel(book: book, chapters: chapters, initialIndex: 2,
+                                    source: .init(bookSourceUrl: book.origin, bookSourceName: "源"),
+                                    service: loader, cache: .init(directory: dir))
+        func waitForDownload() async throws {
+            for _ in 0..<300 where model.downloadProgress?.isRunning == true {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            try #require(model.downloadProgress?.isRunning == false)
+        }
+
+        model.downloadChapters(limit: 4)
+        model.downloadChapters(fromStart: true)
+        try await waitForDownload()
+        #expect(await loader.requests.sorted() == [2, 4, 5, 6])
+        #expect(await loader.peak == 3)
+        #expect(model.downloadProgress?.completed == 3)
+        #expect(model.downloadProgress?.failed == 1)
+        model.downloadChapters(fromStart: true)
+        try await waitForDownload()
+        #expect(await loader.requests.sorted() == [0, 1, 2, 4, 5, 5, 6, 7, 8])
+        #expect(model.downloadProgress?.completed == 7)
+        #expect(model.currentIndex == 2)
+        model.downloadChapters()
+        model.cancelDownload()
+        try await Task.sleep(nanoseconds: 80_000_000)
+        #expect(model.downloadProgress == nil)
+        #expect(await loader.requests.count == 9)
+    }
+
     @Test func cachedPageStartsNextPreloadAndImmediateForwardTapSharesIt() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1367,5 +1403,21 @@ private actor CacheRegressionSource: ChapterListLoading, ChapterContentLoading {
         if offline { return .init(diagnostics: [.init(severity: .error, code: "offline", message: "无网络", rule: chapter.url)]) }
         try? await Task.sleep(nanoseconds: 60_000_000)
         return .init(content: "正文\(chapter.index)")
+    }
+}
+
+private actor DownloadProbe: ChapterContentLoading {
+    var requests = [Int]()
+    var active = 0
+    var peak = 0
+
+    func loadContent(book: Book, chapter: BookChapter, source: BookSource,
+                     nextChapterURL: String?, maxPages: Int) async -> ChapterContentReport {
+        requests.append(chapter.index)
+        active += 1
+        peak = max(peak, active)
+        defer { active -= 1 }
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        return chapter.index == 5 ? .init() : .init(content: "正文\(chapter.index)")
     }
 }

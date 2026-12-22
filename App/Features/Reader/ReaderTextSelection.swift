@@ -90,16 +90,19 @@ struct ReaderTextFragment {
         let insertion: Int
     }
 
-    func hit(at point: CGPoint, dragging: Bool = false) -> Hit? {
+    func hit(at point: CGPoint, dragging: Bool = false, longPress: Bool = false) -> Hit? {
         guard frame.contains(point), let storage = manager.textStorage, manager.numberOfGlyphs > 0 else { return nil }
         let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
         let glyph = manager.glyphIndex(for: local, in: container)
         guard glyph < manager.numberOfGlyphs else { return nil }
         let rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
-        guard dragging || rect.contains(local) else { return nil }
+        // A long press can land just below the ink in a widely spaced line.
+        // Keep taps and the horizontal margins strict so page turns still work.
+        let target = longPress ? rect.insetBy(dx: 0, dy: -5) : rect
+        guard dragging || target.contains(local) else { return nil }
         var fraction: CGFloat = 0
         var index = manager.characterIndex(for: local, in: container, fractionOfDistanceBetweenInsertionPoints: &fraction)
-        if dragging, !rect.contains(local) {
+        if !rect.contains(local) {
             // TextKit can return the end of the document in the trailing
             // margin. Snap to the visible glyph's edge instead.
             index = manager.characterIndexForGlyph(at: glyph)
@@ -314,7 +317,7 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
         switch gesture.state {
         case .began:
             for fragment in fragments() {
-                guard let hit = fragment.hit(at: point),
+                guard let hit = fragment.hit(at: point, longPress: true),
                       let value = fragment.selection(at: hit, existingOnly: false) else { continue }
                 initialWord = value.range
                 onChange(draw(value))

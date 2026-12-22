@@ -79,7 +79,7 @@ struct HighlightRangeResolverTests {
         }
     }
 
-    @Test func quickPurifyPreservesLiteralPatternAndLimitsOnlyTheName() {
+    @Test func quickPurifyPreservesSelectedTextInNameAndPattern() {
         let book = Book(bookUrl: "book", name: "山海记")
         let selected = " 广告.*\n" + String(repeating: "👩‍🏫", count: 40)
         let local = ReplaceRule.quickPurify(selectedText: selected, book: book, global: false)
@@ -89,7 +89,7 @@ struct HighlightRangeResolverTests {
         #expect(local == ReplaceRule.quickPurify(selectedText: selected, book: book))
         #expect(local.pattern == selected && local.replacement.isEmpty)
         #expect(!local.isRegex && local.scopeContent && !local.scopeTitle && local.isEnabled)
-        #expect(local.name.contains("广告.*") && local.name.contains("…") && local.name.count <= 21)
-        #expect(!local.name.contains("\n"))
+        #expect(local.name == selected)
+        #expect(local.timeoutMillisecond == ReplaceRule(id: 1, name: "", pattern: "").timeoutMillisecond)
     }
 }
