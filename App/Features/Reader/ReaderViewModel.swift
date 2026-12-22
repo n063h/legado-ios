@@ -1425,43 +1425,7 @@ final class ReaderViewModel: ObservableObject {
             .min { abs($0 - chapter.index) < abs($1 - chapter.index) }
     }
 
-    struct DownloadProgress {
-        let total: Int
-        var completed = 0
-        var failed = 0
-        var isRunning: Bool { completed + failed < total }
-        var label: String {
-            if isRunning { return "下载中 \(completed + failed)/\(total)" }
-            return failed == 0 ? "已缓存 \(completed) 章" : "已缓存 \(completed) 章，失败 \(failed) 章"
-        }
-    }
-
-    @Published private(set) var downloadProgress: DownloadProgress?
-    private var downloadTask: Task<Void, Never>?
-
-    func downloadChapters(fromStart: Bool = false, limit: Int? = nil) {
-        guard let source, downloadTask == nil else { return }
-        let jobs = ChapterCachePlanner.plan(chapters: chapters, startIndex: fromStart ? 0 : currentIndex, limit: limit)
-        guard !jobs.isEmpty else { return }
-        downloadProgress = DownloadProgress(total: jobs.count)
-        downloadTask = Task(priority: .utility) { [weak self, contentCoordinator, book] in
-            await contentCoordinator.download(jobs, book: book, source: source) { cached in
-                if cached { self?.downloadProgress?.completed += 1 }
-                else { self?.downloadProgress?.failed += 1 }
-            }
-            guard !Task.isCancelled else { return }
-            self?.downloadTask = nil
-        }
-    }
-
-    func cancelDownload() {
-        downloadTask?.cancel()
-        downloadTask = nil
-        downloadProgress = nil
-    }
-
     func stopBackgroundReading() {
-        cancelDownload()
         resetChapterLookup()
         if let directoryUpdateTask {
             directoryUpdateTask.cancel()

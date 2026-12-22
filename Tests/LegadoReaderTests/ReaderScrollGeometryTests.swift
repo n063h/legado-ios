@@ -576,9 +576,13 @@ final class ReaderPagingGeometryTests: XCTestCase {
     }
 
     func testChapterPreviewAndReturnUseForwardPageBreaks() async throws {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         defer { window.isHidden = true }
-        let first = pagedReader(text: String(repeating: "翻页后，仍要从同一行开始。🌿 English words。\n", count: 39) + "尾声。", title: "第一章")
+        func chapter(_ text: String, title: String, position: Int = 0) -> ReaderTextView {
+            pagedReader(text: text, title: title, fontSize: 23, lineSpacing: 10, paragraphSpacing: 0,
+                        paddingLeft: 16, paddingRight: 16, titleTopSpacing: 0, requestedPosition: position)
+        }
+        let first = chapter(String(repeating: "翻页后，仍要从同一行开始。🌿 English words。\n", count: 39) + "尾声。", title: "第一章")
         let host = UIHostingController(rootView: first)
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -592,7 +596,7 @@ final class ReaderPagingGeometryTests: XCTestCase {
         let last = try XCTUnwrap(pages.last)
         XCTAssertEqual(view.contentOffset.y, last.offset, accuracy: 0.5)
 
-        var next = pagedReader(text: "新的正文。", title: "第二章")
+        var next = chapter("新的正文。", title: "第二章")
         next.chapterGeneration = 1
         host.rootView = next
         host.view.setNeedsLayout()
@@ -609,7 +613,7 @@ final class ReaderPagingGeometryTests: XCTestCase {
         host.rootView = loading
         host.view.layoutIfNeeded()
         await Task.yield()
-        var back = pagedReader(text: first.text, title: first.title, requestedPosition: Int.max)
+        var back = chapter(first.text, title: first.title, position: Int.max)
         back.chapterGeneration = 2
         host.rootView = back
         host.view.setNeedsLayout()

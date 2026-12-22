@@ -364,49 +364,39 @@ final class BookDetailViewModel: ObservableObject {
         let currentBook = book
         let currentSource = source
         cacheTask = Task { [weak self] in
-            await coordinator.download(jobs, book: currentBook, source: currentSource) { cached in
-                if cached { self?.cacheCompleted += 1 }
-                else { self?.cacheFailed += 1 }
+            await withTaskGroup(of: Bool.self) { group in
+                var next = 0
+                func enqueue() {
+                    guard next < jobs.count else { return }
+                    let job = jobs[next]
+                    next += 1
+                    group.addTask {
+                        guard !Task.isCancelled else { return false }
+                        let result = await coordinator.load(
+                            book: currentBook,
+                            chapter: job.chapter,
+                            source: currentSource,
+                            nextChapterURL: job.nextChapterURL
+                        )
+                        // Both cache hits and successful writes have a stamp.
+                        // Downloaded text alone may be partial or fail to save.
+                        return result.stamp != nil
+                    }
+                }
+                for _ in 0..<min(3, jobs.count) { enqueue() }
+                while let cached = await group.next() {
+                    guard !Task.isCancelled else {
+                        group.cancelAll()
+                        break
+                    }
+                    if cached { self?.cacheCompleted += 1 }
+                    else { self?.cacheFailed += 1 }
+                    enqueue()
+                }
             }
             guard !Task.isCancelled else { return }
             self?.isCaching = false
             self?.cacheTask = nil
-        }
-    }
-}
-
-extension ChapterContentCoordinator {
-    @MainActor
-    func download(_ jobs: [ChapterCacheJob], book: Book, source: BookSource,
-                  onResult: (Bool) -> Void) async {
-        await withTaskGroup(of: Bool.self) { group in
-            var next = 0
-            func enqueue() {
-                guard next < jobs.count else { return }
-                let job = jobs[next]
-                next += 1
-                group.addTask {
-                    guard !Task.isCancelled else { return false }
-                    let result = await self.load(
-                        book: book,
-                        chapter: job.chapter,
-                        source: source,
-                        nextChapterURL: job.nextChapterURL
-                    )
-                    // Both cache hits and successful writes have a stamp.
-                    // Downloaded text alone may be partial or fail to save.
-                    return result.stamp != nil
-                }
-            }
-            for _ in 0..<min(3, jobs.count) { enqueue() }
-            while let cached = await group.next() {
-                guard !Task.isCancelled else {
-                    group.cancelAll()
-                    break
-                }
-                onResult(cached)
-                enqueue()
-            }
         }
     }
 }

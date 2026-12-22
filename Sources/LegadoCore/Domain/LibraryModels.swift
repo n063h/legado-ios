@@ -565,10 +565,12 @@ public struct ReplaceRule: Codable, Hashable, Identifiable, Sendable {
 
     public static func quickPurify(selectedText: String, book: Book, global: Bool = false) -> Self {
         let scope = global ? nil : book.name
+        let snippet = selectedText.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(17)
+        let name = "净化「\(snippet.prefix(16))\(snippet.count > 16 ? "…" : "")」"
         // Give identical drafts a stable identity without consulting a clock or a rule library.
         let key = "quickPurify:\(scope?.utf8.count ?? -1):\(scope ?? "")\(selectedText)"
         let id = SHA256.hash(data: Data(key.utf8)).prefix(6).reduce(Int64(0)) { ($0 << 8) | Int64($1) }
-        var rule = ReplaceRule(id: id, name: selectedText, pattern: selectedText)
+        var rule = ReplaceRule(id: id, name: name, pattern: selectedText)
         rule.scope = scope
         rule.isRegex = false
         return rule

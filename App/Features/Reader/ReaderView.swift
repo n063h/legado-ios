@@ -50,7 +50,7 @@ struct ReaderView: View {
 
     @State private var activeSheet: ReaderSheet?
     private struct SelectionSheet: Identifiable {
-        enum Kind { case note, purify, quote, dictionary, web, search }
+        enum Kind { case note, purify, quote, dictionary, search }
         let id: Kind
         let selection: ReaderTextSelection
     }
@@ -1273,7 +1273,6 @@ struct ReaderView: View {
         case .note: selectionSheet = .init(id: .note, selection: selection)
         case .purify: selectionSheet = .init(id: .purify, selection: selection)
         case .quote: selectionSheet = .init(id: .quote, selection: selection)
-        case .web: selectionSheet = .init(id: .web, selection: selection)
         case .search: selectionSheet = .init(id: .search, selection: selection)
         case .dictionary:
             if UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: selection.text) {
@@ -1296,14 +1295,6 @@ struct ReaderView: View {
         }
     }
 
-    private func webSearchURL(for text: String) -> URL? {
-        var components = URLComponents(string: "https://www.bing.com/search")
-        components?.queryItems = [URLQueryItem(name: "q", value: text)]
-        let query = components?.percentEncodedQuery
-        components?.percentEncodedQuery = query?.replacingOccurrences(of: "+", with: "%2B")
-        return components?.url
-    }
-
     @ViewBuilder private func selectionSheetContent(_ sheet: SelectionSheet) -> some View {
         let selection = sheet.selection
         switch sheet.id {
@@ -1324,10 +1315,6 @@ struct ReaderView: View {
         case .quote:
             let chapter = model.visibleScrollChapters.first { $0.id == selection.chapterIndex }
             ReaderQuoteCardSheet(selection: selection, book: book, chapterName: chapter?.title ?? model.title)
-        case .web:
-            if let url = webSearchURL(for: selection.text) {
-                ReadingWebBrowser(url: url) { selectionSheet = nil }
-            }
         case .dictionary:
             ReaderDictionaryView(term: selection.text)
         case .search:
@@ -1696,7 +1683,7 @@ struct ReaderView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 HStack(spacing: 5) {
-                    Text(model.downloadProgress?.isRunning == true ? model.downloadProgress?.label ?? model.title : model.title)
+                    Text(model.title)
                         .font(.system(size: 12, weight: .regular))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -1758,29 +1745,8 @@ struct ReaderView: View {
         }
     }
 
-    @ViewBuilder private var chapterDownloadMenu: some View {
-        if model.onlineSourceID != nil, !model.chapters.isEmpty {
-            Menu {
-                if let progress = model.downloadProgress {
-                    Text(progress.label)
-                }
-                if model.downloadProgress?.isRunning == true {
-                    Button("取消下载", systemImage: "xmark.circle", role: .destructive) { model.cancelDownload() }
-                } else {
-                    Button("从本章起下载 10 章") { model.downloadChapters(limit: 10) }
-                    Button("从本章下载到末章") { model.downloadChapters() }
-                    Button("下载全书") { model.downloadChapters(fromStart: true) }
-                }
-            } label: {
-                Label("下载章节", systemImage: "arrow.down.circle")
-            }
-            .accessibilityIdentifier("reader.download")
-        }
-    }
-
     private var readerMoreMenu: some View {
         Menu {
-            chapterDownloadMenu
             if model.commentsTarget(at: model.currentIndex) != nil {
                 Button("本章评论", systemImage: "text.bubble") {
                     openChapterComments(at: model.currentIndex)

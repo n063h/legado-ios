@@ -329,7 +329,7 @@ struct ReaderTextView: UIViewRepresentable {
         context.coordinator.cancelTurnIfGeometryChanged(in: view)
         hardwareInput?.turn = { [weak coordinator = context.coordinator] direction in coordinator?.turnPage(direction) }
         let wasHoldingPage = context.coordinator.parent.holdsDisplayedPage
-        let chapterChanged = wasHoldingPage || context.coordinator.parent.chapterGeneration != chapterGeneration
+        let chapterChanged = context.coordinator.parent.chapterGeneration != chapterGeneration
         let paperChanged = context.coordinator.parent.paperColor != paperColor || context.coordinator.parent.paperImage !== paperImage
         if paperChanged || context.coordinator.parent.turnStyle != turnStyle
             || context.coordinator.parent.confinesTurnToReader != confinesTurnToReader {
@@ -453,9 +453,6 @@ struct ReaderTextView: UIViewRepresentable {
                 headingTopSpacing: startsWithHeading ? typography.titleTopSpacing : 0
             )
             view.textStorage.setAttributedString(rendered)
-            if effectivePageAnimation != 3 {
-                view.layoutIfNeeded()
-            }
             context.coordinator.isApplyingContent = false
             context.coordinator.scroll(to: position, in: view)
             let generation = context.coordinator.layoutGeneration
@@ -915,11 +912,9 @@ struct ReaderTextView: UIViewRepresentable {
                 cachedPages = ReaderTextPage.layout(in: view, height: readingViewportHeight(for: view), paired: parent.spreadGap != nil)
                 paginationKey = key
             }
-            // UITextView can update contentSize after a chapter swap. Reserve
-            // a viewport independently of that transient size so UIKit never
-            // clamps the final page to a bottom-aligned offset. Navigation is
-            // bounded by the last line-based page offset in scrollLimits.
-            let bottom = view.bounds.height
+            // The last page also starts at a complete line, even when it
+            // contains less than a screen of text. Keep this after relayouts.
+            let bottom = max(0, (cachedPages.last?.offset ?? 0) + view.bounds.height - view.contentSize.height)
             if abs(view.contentInset.bottom - bottom) > 0.01 { view.contentInset.bottom = bottom }
             return cachedPages
         }
